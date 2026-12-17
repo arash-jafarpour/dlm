@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"net/url"
+)
 
 func (c *Config) Validate() error {
 	if err := ValidateNumChunks(c.NumChunks); err != nil {
@@ -19,6 +22,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := ValidateOutputDir(c.OutputDir); err != nil {
+		return err
+	}
+	if err := ValidateProxy(c.Proxy); err != nil {
 		return err
 	}
 	if c.DialTimeout < 0 {
@@ -78,6 +84,27 @@ func ValidateCompletedFile(path string) error {
 func ValidateOutputDir(path string) error {
 	if path == "" {
 		return fmt.Errorf("output_dir cannot be empty")
+	}
+	return nil
+}
+
+// ValidateProxy accepts an empty value (direct connection or environment
+// proxy) or an http, https, socks5, or socks5h proxy URL.
+func ValidateProxy(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("proxy must be a valid URL: %w", err)
+	}
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return fmt.Errorf("proxy scheme must be http, https, socks5, or socks5h")
+	}
+	if u.Host == "" {
+		return fmt.Errorf("proxy must include host:port")
 	}
 	return nil
 }

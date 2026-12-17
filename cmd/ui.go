@@ -211,6 +211,7 @@ func runBoard(ctx *Context, urls []string, inline bool) error {
 		Completed: completedDisplayEntries(ctx.Config.CompletedFile),
 		Settings:  settingsRows(ctx.Config),
 		Jobs:      maxJobs(ctx.Config.QueueJobs),
+		Proxy:     ctx.Config.Proxy,
 		Version:   version,
 		Summary:   boardSummary(ctx),
 		// Background release check: failures stay silent (the user never

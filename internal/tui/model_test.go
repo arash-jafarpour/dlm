@@ -3139,3 +3139,41 @@ func TestBoardUpdateNoticeSitsAboveTheVersion(t *testing.T) {
 		t.Fatalf("version must stay at the end of the footer:\n%q", footer)
 	}
 }
+
+// TestBoardProxyBadge: the header carries a persistent proxy indicator on every
+// tab when config has a proxy, with credentials stripped from the display.
+func TestBoardProxyBadge(t *testing.T) {
+	// No proxy configured: no badge at all.
+	plain := NewModel(Options{QueueURLs: []string{"https://x/a.mkv"}, Jobs: 1})
+	if header := strings.Split(stripANSI(plain.View()), "\n")[0]; strings.Contains(header, "proxy") {
+		t.Fatalf("empty proxy must not render a badge: %q", header)
+	}
+
+	// Configured proxy: scheme://host only, never the userinfo password.
+	m := NewModel(Options{
+		QueueURLs: []string{"https://x/a.mkv"},
+		Jobs:      1,
+		Proxy:     "http://alice:s3cret@proxy.example:8080",
+	})
+	for _, key := range []string{"1", "2", "3", "4"} {
+		tab := press(m, key)
+		header := strings.Split(stripANSI(tab.View()), "\n")[0]
+		if !strings.Contains(header, "interactive ui  proxy http://proxy.example:8080") {
+			t.Errorf("tab %s: proxy badge missing from header: %q", key, header)
+		}
+		if strings.Contains(header, "alice") || strings.Contains(header, "s3cret") {
+			t.Errorf("tab %s: credentials leaked into header: %q", key, header)
+		}
+	}
+
+	// Unparseable proxy still renders the raw trimmed value.
+	bad := NewModel(Options{
+		QueueURLs: []string{"https://x/a.mkv"},
+		Jobs:      1,
+		Proxy:     "  http://[::1  ",
+	})
+	header := strings.Split(stripANSI(bad.View()), "\n")[0]
+	if !strings.Contains(header, "proxy http://[::1") {
+		t.Fatalf("bad proxy must fall back to the raw value: %q", header)
+	}
+}

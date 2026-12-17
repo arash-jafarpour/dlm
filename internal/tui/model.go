@@ -7,6 +7,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -202,6 +203,9 @@ type Options struct {
 
 	// Version is the running dlm version, shown dim on the footer.
 	Version string
+
+	// Proxy is the raw proxy URL from config; empty means no explicit proxy.
+	Proxy string
 
 	// OnCheckUpdate runs the background release check when the board starts;
 	// its command delivers UpdateAvailableMsg when a newer version exists.
@@ -2221,6 +2225,9 @@ func (m Model) View() string {
 	var b strings.Builder
 
 	header := StyleTitle.Render("dlm") + StyleDim.Render("  interactive ui")
+	if badge := m.proxyBadge(); badge != "" {
+		header += "  " + badge
+	}
 	workerWord := "workers"
 	if m.opts.Jobs == 1 {
 		workerWord = "worker"
@@ -2258,6 +2265,20 @@ func (m Model) View() string {
 	// stays on the window's last line whatever the body height: a short list
 	// leaves the body area tall rather than floating the status rows up.
 	return pinBottom(b.String(), m.viewBottom(), m.height)
+}
+
+// proxyBadge renders the header's proxy indicator: a compact badge naming the
+// configured proxy with credentials stripped, or "" when none is set.
+func (m Model) proxyBadge() string {
+	raw := strings.TrimSpace(m.opts.Proxy)
+	if raw == "" {
+		return ""
+	}
+	display := raw
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
+		display = u.Scheme + "://" + u.Host
+	}
+	return StyleUpdate.Render("proxy " + display)
 }
 
 // viewBottom renders the bottom chrome: transient warnings, the rule, then

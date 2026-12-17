@@ -17,6 +17,7 @@ type Config struct {
 	// QueueJobs is how many queue downloads run concurrently; 1 keeps the
 	// classic sequential behavior.
 	QueueJobs             int           `json:"queue_jobs"`
+	Proxy                 string        `json:"proxy"`
 	MaxRetries            int           `json:"-"`
 	DialTimeout           time.Duration `json:"-"`
 	KeepAlive             time.Duration `json:"-"`

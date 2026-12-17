@@ -18,6 +18,7 @@ var configKeys = []string{
 	"num_chunks",
 	"queue_jobs",
 	"insecure_skip_verify",
+	"proxy",
 }
 
 func newConfigCmd(ctx *Context) *cobra.Command {
@@ -142,6 +143,12 @@ func setConfig(ctx *Context, key, value string) error {
 			return err
 		}
 		ctx.Config.InsecureSkipVerify = (value == "true")
+
+	case "proxy":
+		if err := config.ValidateProxy(value); err != nil {
+			return err
+		}
+		ctx.Config.Proxy = value
 
 	default:
 		return fmt.Errorf("unknown config key %q (valid keys: %s)", key, strings.Join(configKeys, ", "))

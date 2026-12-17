@@ -19,6 +19,7 @@ import (
 
 	"github.com/arash-jafarpour/dlm/config"
 	apperrors "github.com/arash-jafarpour/dlm/errors"
+	"golang.org/x/net/proxy"
 )
 
 type Downloader struct {
@@ -50,6 +51,29 @@ func buildHTTPClient(cfg *config.Config) *http.Client {
 		ExpectContinueTimeout: cfg.ExpectContinueTimeout,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: cfg.InsecureSkipVerify},
 		DialContext:           dialer.DialContext,
+	}
+	if cfg.Proxy == "" {
+		transport.Proxy = http.ProxyFromEnvironment
+		return &http.Client{Timeout: 0, Transport: transport}
+	}
+	u, err := url.Parse(cfg.Proxy)
+	if err != nil {
+		return &http.Client{Timeout: 0, Transport: transport}
+	}
+	switch u.Scheme {
+	case "http", "https":
+		transport.Proxy = http.ProxyURL(u)
+	case "socks5", "socks5h":
+		var auth *proxy.Auth
+		if u.User != nil {
+			password, _ := u.User.Password()
+			auth = &proxy.Auth{User: u.User.Username(), Password: password}
+		}
+		if socksDialer, err := proxy.SOCKS5("tcp", u.Host, auth, dialer); err == nil {
+			transport.DialContext = func(_ context.Context, network, addr string) (net.Conn, error) {
+				return socksDialer.Dial(network, addr)
+			}
+		}
 	}
 	return &http.Client{Timeout: 0, Transport: transport}
 }
