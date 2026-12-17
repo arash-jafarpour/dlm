@@ -9,14 +9,21 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/arash-jafarpour/dlm/config"
+	"github.com/arash-jafarpour/dlm/downloader"
 )
 
 // ghAPIBase can be swapped in tests to point at a fake GitHub server.
 var ghAPIBase = "https://api.github.com"
 
-// ghHTTPClient is the HTTP client for GitHub queries; the timeout keeps a
-// flaky network from hanging `dlm update` forever.
-var ghHTTPClient = &http.Client{Timeout: 30 * time.Second}
+// newGHHTTPClient builds the proxy-aware HTTP client for GitHub queries; the
+// timeout keeps a flaky network from hanging `dlm update` forever.
+func newGHHTTPClient(cfg *config.Config) *http.Client {
+	client := downloader.NewHTTPClient(cfg)
+	client.Timeout = 30 * time.Second
+	return client
+}
 
 type ghAsset struct {
 	Name               string `json:"name"`
@@ -34,7 +41,7 @@ type ghRelease struct {
 // fetchLatestRelease queries the GitHub REST API for the most recent
 // non-draft release of repoSlug. GITHUB_TOKEN is honored when set, which
 // raises the API rate limit for heavy users.
-func fetchLatestRelease(repoSlug string) (*ghRelease, error) {
+func fetchLatestRelease(repoSlug string, cfg *config.Config) (*ghRelease, error) {
 	req, err := http.NewRequest(http.MethodGet, ghAPIBase+"/repos/"+repoSlug+"/releases/latest", nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build release request: %w", err)
@@ -45,7 +52,7 @@ func fetchLatestRelease(repoSlug string) (*ghRelease, error) {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := ghHTTPClient.Do(req)
+	resp, err := newGHHTTPClient(cfg).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to reach %s: %w", ghAPIBase, err)
 	}
@@ -105,7 +112,7 @@ func validSHA256(hexStr string) bool {
 // ("<asset>.sha256") and returns the expected digest for assetName. The
 // sidecar uses digests in either "<hex>  <name> (<tool>)" style or as bare
 // single-line hex; both are handled.
-func (r *ghRelease) checksumFor(assetName string) (string, error) {
+func (r *ghRelease) checksumFor(assetName string, cfg *config.Config) (string, error) {
 	sidecar := assetName + ".sha256"
 	var sum *ghAsset
 	for i := range r.Assets {
@@ -121,7 +128,7 @@ func (r *ghRelease) checksumFor(assetName string) (string, error) {
 		)
 	}
 
-	resp, err := ghHTTPClient.Get(sum.BrowserDownloadURL)
+	resp, err := newGHHTTPClient(cfg).Get(sum.BrowserDownloadURL)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch %s: %w", sidecar, err)
 	}

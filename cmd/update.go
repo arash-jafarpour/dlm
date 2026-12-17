@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/arash-jafarpour/dlm/config"
+	"github.com/arash-jafarpour/dlm/downloader"
 	"github.com/arash-jafarpour/dlm/ui"
 	"github.com/spf13/cobra"
 )
@@ -30,11 +32,6 @@ const repoSlug = "arash-jafarpour/dlm"
 // leading "v" and any git-describe suffix (e.g. "v0.3.0-2-gabc123-dirty").
 var semverRe = regexp.MustCompile(`\d+\.\d+\.\d+`)
 
-// updateHTTPClient downloads release assets. No client-side timeout: a slow
-// link may legitimately take minutes to pull a release archive; canceling
-// the command cancels the download.
-var updateHTTPClient = &http.Client{Timeout: 0}
-
 func newUpdateCmd() *cobra.Command {
 	var check bool
 
@@ -42,7 +39,18 @@ func newUpdateCmd() *cobra.Command {
 		Use:   "update",
 		Short: "Update dlm to the latest release",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUpdate(check)
+			cfgPath, err := configPath()
+			if err != nil {
+				return err
+			}
+			cfg, err := config.Load(cfgPath)
+			if err != nil {
+				return fmt.Errorf("error loading config: %w", err)
+			}
+			if err := cfg.Validate(); err != nil {
+				return fmt.Errorf("invalid config: %w", err)
+			}
+			return runUpdate(cfg, check)
 		},
 	}
 
@@ -51,13 +59,13 @@ func newUpdateCmd() *cobra.Command {
 	return cmd
 }
 
-func runUpdate(checkOnly bool) error {
+func runUpdate(cfg *config.Config, checkOnly bool) error {
 	current, err := currentSemver()
 	if err != nil {
 		return err
 	}
 
-	release, err := fetchLatestRelease(repoSlug)
+	release, err := fetchLatestRelease(repoSlug, cfg)
 	if err != nil {
 		return err
 	}
@@ -83,7 +91,7 @@ func runUpdate(checkOnly bool) error {
 	}
 
 	fmt.Printf("updating dlm v%s -> v%s ...\n", current, latest)
-	if err := installAsset(release, exe); err != nil {
+	if err := installAsset(release, exe, cfg); err != nil {
 		return fmt.Errorf(
 			"update failed: %w\n"+
 				"if dlm lives in a system directory, run with elevated permissions or reinstall",
@@ -103,12 +111,12 @@ func runUpdate(checkOnly bool) error {
 // running build, empty otherwise. Development builds (no semver) report an
 // empty version, so the board's background check stays silent instead of
 // warning about a binary it cannot compare or replace.
-func checkForUpdate() (string, error) {
+func checkForUpdate(cfg *config.Config) (string, error) {
 	current, err := currentSemver()
 	if err != nil {
 		return "", nil
 	}
-	latest, _, err := fetchNewerRelease(current)
+	latest, _, err := fetchNewerRelease(current, cfg)
 	if err != nil || latest == nil {
 		return "", err
 	}
@@ -117,31 +125,31 @@ func checkForUpdate() (string, error) {
 
 // installUpdate downloads and installs the newest release over the running
 // binary, returning the installed version.
-func installUpdate() (string, error) {
+func installUpdate(cfg *config.Config) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("could not locate the dlm executable: %w", err)
 	}
-	return installUpdateTo(exe)
+	return installUpdateTo(exe, cfg)
 }
 
 // installUpdateTo is installUpdate against an explicit executable, so tests
 // can replace a fixture instead of the running test binary. GitHub is
 // re-queried here: the asset must match the release that is current at
 // install time, not the one seen when the check ran.
-func installUpdateTo(exe string) (string, error) {
+func installUpdateTo(exe string, cfg *config.Config) (string, error) {
 	current, err := currentSemver()
 	if err != nil {
 		return "", err
 	}
-	latest, release, err := fetchNewerRelease(current)
+	latest, release, err := fetchNewerRelease(current, cfg)
 	if err != nil {
 		return "", err
 	}
 	if latest == nil {
 		return "", fmt.Errorf("dlm is already up to date (v%s)", current)
 	}
-	if err := installAssetQuiet(release, exe); err != nil {
+	if err := installAssetQuiet(release, exe, cfg); err != nil {
 		return "", fmt.Errorf("update failed: %w", err)
 	}
 	return latest.String(), nil
@@ -149,8 +157,11 @@ func installUpdateTo(exe string) (string, error) {
 
 // fetchNewerRelease resolves the latest release and compares it with current.
 // release and latest are nil when the running build is already current.
-func fetchNewerRelease(current *semver.Version) (*semver.Version, *ghRelease, error) {
-	release, err := fetchLatestRelease(repoSlug)
+func fetchNewerRelease(
+	current *semver.Version,
+	cfg *config.Config,
+) (*semver.Version, *ghRelease, error) {
+	release, err := fetchLatestRelease(repoSlug, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -199,28 +210,36 @@ func (p *progressHash) Write(b []byte) (int, error) {
 // its SHA256 against the GoReleaser sidecar, extracts the `dlm` binary and
 // atomically replaces exe. The existing binary is never touched before the
 // new archive has passed its checksum.
-func installAsset(release *ghRelease, exe string) error {
-	return installAssetWithProgress(release, exe, true)
+func installAsset(release *ghRelease, exe string, cfg *config.Config) error {
+	return installAssetWithProgress(release, exe, true, cfg)
 }
 
 // installAssetQuiet installs like installAsset but draws no terminal progress
 // bar: the interactive board owns the screen, and the bar's \r redraws would
 // corrupt the frame.
-func installAssetQuiet(release *ghRelease, exe string) error {
-	return installAssetWithProgress(release, exe, false)
+func installAssetQuiet(release *ghRelease, exe string, cfg *config.Config) error {
+	return installAssetWithProgress(release, exe, false, cfg)
 }
 
-func installAssetWithProgress(release *ghRelease, exe string, showProgress bool) error {
+func installAssetWithProgress(
+	release *ghRelease,
+	exe string,
+	showProgress bool,
+	cfg *config.Config,
+) error {
 	asset, err := release.assetForPlatform()
 	if err != nil {
 		return err
 	}
-	want, err := release.checksumFor(asset.Name)
+	want, err := release.checksumFor(asset.Name, cfg)
 	if err != nil {
 		return err
 	}
 
-	resp, err := updateHTTPClient.Get(asset.BrowserDownloadURL)
+	// No client-side timeout: a slow link may legitimately take minutes to
+	// pull a release archive; canceling the command cancels the download.
+	client := downloader.NewHTTPClient(cfg)
+	resp, err := client.Get(asset.BrowserDownloadURL)
 	if err != nil {
 		return fmt.Errorf("failed to download %s: %w", asset.Name, err)
 	}

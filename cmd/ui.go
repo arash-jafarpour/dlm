@@ -218,7 +218,7 @@ func runBoard(ctx *Context, urls []string, inline bool) error {
 		// asked), and dev builds report no version, so nothing is offered.
 		OnCheckUpdate: func() tea.Cmd {
 			return func() tea.Msg {
-				latest, err := checkForUpdate()
+				latest, err := checkForUpdate(ctx.Config)
 				if err != nil || latest == "" {
 					return nil
 				}
@@ -227,7 +227,7 @@ func runBoard(ctx *Context, urls []string, inline bool) error {
 		},
 		OnInstallUpdate: func() tea.Cmd {
 			return func() tea.Msg {
-				latest, err := installUpdate()
+				latest, err := installUpdate(ctx.Config)
 				if err != nil {
 					return tui.UpdateFailedMsg{Err: err.Error()}
 				}

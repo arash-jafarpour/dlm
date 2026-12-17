@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/arash-jafarpour/dlm/config"
 )
 
 // hexSHA256 returns the lowercase hex digest of a blob.
@@ -137,7 +139,7 @@ func newFakeReleaseServer(t *testing.T, archiveName string, tag string, archive 
 func fetchFake(t *testing.T, f *fakeReleaseServer) *ghRelease {
 	t.Helper()
 	swapGHAPI(t, f.srv.URL)
-	rel, err := fetchLatestRelease(repoSlug)
+	rel, err := fetchLatestRelease(repoSlug, config.Default())
 	if err != nil {
 		t.Fatalf("fetchLatestRelease: %v", err)
 	}
@@ -163,7 +165,7 @@ func TestFetchLatestReleaseRateLimited(t *testing.T) {
 	defer srv.Close()
 	swapGHAPI(t, srv.URL)
 
-	_, err := fetchLatestRelease(repoSlug)
+	_, err := fetchLatestRelease(repoSlug, config.Default())
 	if err == nil || !strings.Contains(err.Error(), "rate limit") {
 		t.Fatalf("expected a rate-limit error, got %v", err)
 	}
@@ -206,7 +208,7 @@ func TestChecksumForFormats(t *testing.T) {
 				BrowserDownloadURL: srv.URL + "/sums",
 			}},
 		}
-		got, err := release.checksumFor("target.tar.gz")
+		got, err := release.checksumFor("target.tar.gz", config.Default())
 		if err != nil {
 			t.Errorf("case %d: checksumFor: %v", i, err)
 			srv.Close()
@@ -227,7 +229,7 @@ func TestInstallAssetReplacesBinary(t *testing.T) {
 	rel := fetchFake(t, f)
 	exe := exeWithContent(t, []byte("old binary v0"))
 
-	if err := installAsset(rel, exe); err != nil {
+	if err := installAsset(rel, exe, config.Default()); err != nil {
 		t.Fatalf("installAsset: %v", err)
 	}
 
@@ -261,7 +263,7 @@ func TestInstallAssetHandlesZip(t *testing.T) {
 	rel := fetchFake(t, f)
 	exe := exeWithContent(t, []byte("old"))
 
-	if err := installAsset(rel, exe); err != nil {
+	if err := installAsset(rel, exe, config.Default()); err != nil {
 		t.Fatalf("installAsset: %v", err)
 	}
 	if got, _ := os.ReadFile(exe); !bytes.Equal(got, newBin) {
@@ -277,7 +279,7 @@ func TestInstallAssetRejectsChecksumMismatch(t *testing.T) {
 	rel := fetchFake(t, f)
 	exe := exeWithContent(t, []byte("old binary"))
 
-	err := installAsset(rel, exe)
+	err := installAsset(rel, exe, config.Default())
 	if err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
 		t.Fatalf("expected a sha256 mismatch error, got %v", err)
 	}
@@ -317,7 +319,7 @@ func TestCheckForUpdateOffersNewerRelease(t *testing.T) {
 	swapGHAPI(t, f.srv.URL)
 	withVersion(t, "v1.0.0")
 
-	got, err := checkForUpdate()
+	got, err := checkForUpdate(config.Default())
 	if err != nil {
 		t.Fatalf("checkForUpdate: %v", err)
 	}
@@ -333,7 +335,7 @@ func TestCheckForUpdateSilentWhenCurrentOrDev(t *testing.T) {
 
 	// Same version: nothing to offer.
 	withVersion(t, "v1.0.0")
-	got, err := checkForUpdate()
+	got, err := checkForUpdate(config.Default())
 	if err != nil || got != "" {
 		t.Fatalf("current build: got (%q, %v), want no offer and no error", got, err)
 	}
@@ -342,7 +344,7 @@ func TestCheckForUpdateSilentWhenCurrentOrDev(t *testing.T) {
 	// harmless: this is the "never nag" path for unreleased builds.
 	withVersion(t, "dev")
 	swapGHAPI(t, "http://127.0.0.1:1")
-	got, err = checkForUpdate()
+	got, err = checkForUpdate(config.Default())
 	if err != nil || got != "" {
 		t.Fatalf("dev build: got (%q, %v), want no offer and no error", got, err)
 	}
@@ -356,7 +358,7 @@ func TestInstallUpdateToReplacesBinary(t *testing.T) {
 	withVersion(t, "v1.0.0")
 
 	exe := exeWithContent(t, []byte("old binary v1.0"))
-	got, err := installUpdateTo(exe)
+	got, err := installUpdateTo(exe, config.Default())
 	if err != nil {
 		t.Fatalf("installUpdateTo: %v", err)
 	}
@@ -375,7 +377,51 @@ func TestInstallUpdateToRejectsCurrentBuild(t *testing.T) {
 	withVersion(t, "v1.0.0")
 
 	exe := exeWithContent(t, []byte("old"))
-	if _, err := installUpdateTo(exe); err == nil || !strings.Contains(err.Error(), "up to date") {
+	if _, err := installUpdateTo(exe, config.Default()); err == nil || !strings.Contains(err.Error(), "up to date") {
 		t.Fatalf("expected an up-to-date error, got %v", err)
+	}
+}
+
+// TestFetchLatestReleaseUsesConfiguredProxy points the API base at a
+// non-routable host and serves the release from a local forward proxy, so the
+// call only succeeds when it routes through cfg.Proxy.
+func TestFetchLatestReleaseUsesConfiguredProxy(t *testing.T) {
+	type proxiedRequest struct {
+		host string
+		path string
+	}
+	seen := make(chan proxiedRequest, 1)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case seen <- proxiedRequest{host: r.URL.Host, path: r.URL.Path}:
+		default:
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ghRelease{TagName: "v9.9.9"})
+	}))
+	defer proxySrv.Close()
+
+	cfg := config.Default()
+	cfg.Proxy = proxySrv.URL
+	swapGHAPI(t, "http://github.invalid")
+
+	rel, err := fetchLatestRelease(repoSlug, cfg)
+	if err != nil {
+		t.Fatalf("fetchLatestRelease through proxy: %v", err)
+	}
+	if rel.TagName != "v9.9.9" {
+		t.Errorf("TagName = %q, want v9.9.9", rel.TagName)
+	}
+
+	select {
+	case req := <-seen:
+		if req.host != "github.invalid" {
+			t.Errorf("proxy saw host %q, want github.invalid", req.host)
+		}
+		if want := "/repos/" + repoSlug + "/releases/latest"; req.path != want {
+			t.Errorf("proxy saw path %q, want %q", req.path, want)
+		}
+	default:
+		t.Fatal("proxy did not receive the release API request")
 	}
 }

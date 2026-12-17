@@ -38,7 +38,10 @@ type Downloader struct {
 	MaxBackoff time.Duration
 }
 
-func buildHTTPClient(cfg *config.Config) *http.Client {
+// NewHTTPClient builds the proxy- and TLS-aware HTTP client used by downloads
+// and the self-update path. No client timeout is set: downloads may run for
+// minutes, so callers that need one set it themselves.
+func NewHTTPClient(cfg *config.Config) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   cfg.DialTimeout,
 		KeepAlive: cfg.KeepAlive,
@@ -86,7 +89,7 @@ func New(cfg *config.Config, rep Reporter) *Downloader {
 		OutputDir:  cfg.OutputDir,
 		NumChunks:  cfg.NumChunks,
 		MaxRetries: cfg.MaxRetries,
-		Client:     buildHTTPClient(cfg),
+		Client:     NewHTTPClient(cfg),
 		Reporter:   rep,
 		Backoff:    2 * time.Second,
 		MaxBackoff: 8 * time.Second,
