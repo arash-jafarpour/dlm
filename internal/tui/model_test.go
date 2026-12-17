@@ -2142,7 +2142,7 @@ func TestBoardStartSelectedKey(t *testing.T) {
 
 	// No marks: S is inert.
 	got = got[:0]
-	m = press(m, "X", "S")
+	press(m, "X", "S")
 	if len(got) != 0 {
 		t.Fatalf("S with no marks must be inert, got %v", got)
 	}
